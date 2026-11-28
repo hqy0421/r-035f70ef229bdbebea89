@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Per-service graceful drain: `ResilienceRegistry.drain(name, timeout=30.0)` stops one registered name from accepting calls and waits for the calls already running; `drain_async(name, timeout)` is the non-blocking twin for coroutines. Executors obtained before the drain, sync or async, and the functions decorated with them reject new calls with the new `DrainingError` and emit the new `EventType.DRAINING` — the cache is not served either. Other names keep working. Names served by `set_default()` are drained too.
+- `ResilienceRegistry.drain_status(name)` reports `DrainStatus(name, drained, in_flight, draining)` without changing anything. A timed-out drain returns `drained=False` and keeps counting until the last admitted call really leaves, so a later drain reports the true progress.
+- Work that outlives its call is counted too: a sync call that timed out while its worker thread keeps running, and a streamed result (`stream_idle_seconds`) that is still being consumed.
+- `ResilienceRegistry.restore(name)` serves a drained name again from a fresh generation: new executors, new state and a new admission gate. Functions decorated and executors obtained before the drain stay attached to the old generation, keep rejecting calls, and a late finish of their work cannot change the new generation's state.
+- `health_check()` includes a `draining` entry for a name that is draining.
+
+### Changed
+- `ResilienceRegistry.register()` no longer silently resumes a drained name. `unregister()` forgets the drain along with the name.
+
 ## [0.5.0] - 2026-11-14
 
 ### Added

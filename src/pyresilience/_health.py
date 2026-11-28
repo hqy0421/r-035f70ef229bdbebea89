@@ -11,8 +11,9 @@ if TYPE_CHECKING:
 def health_check(registry: ResilienceRegistry) -> Dict[str, Any]:
     """Return health status of all registered resilience components.
 
-    Returns a dict mapping registered names to their circuit breaker states.
-    Only includes entries that have circuit breakers configured.
+    Returns a dict mapping registered names to their circuit breaker state and,
+    while the name is draining, its drain progress. Only includes entries that
+    have a circuit breaker configured or are draining.
 
     Example::
 
@@ -36,6 +37,14 @@ def health_check(registry: ResilienceRegistry) -> Dict[str, Any]:
                     "state": cb.state.value,
                     "failure_count": cb.failure_count,
                 }
+
+        # Progress of an operator drain, so a name that stopped taking calls is visible
+        drain = registry.drain_status(name)
+        if drain.draining:
+            entry["draining"] = {
+                "drained": drain.drained,
+                "in_flight": drain.in_flight,
+            }
 
         if entry:
             result[name] = entry

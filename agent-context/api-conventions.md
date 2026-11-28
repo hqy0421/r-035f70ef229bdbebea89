@@ -38,14 +38,15 @@ Not applicable (no HTTP surface). Import root is `pyresilience`.
 
 <!-- agent-updatable -->
 
-Enumerated from `__all__` in `src/pyresilience/__init__.py` (46 entries).
+Enumerated from `__all__` in `src/pyresilience/__init__.py` (48 entries; `DrainingError` and `DrainStatus` added in the unreleased registry-drain change).
 
 ### Decorator and registry
 
 | Symbol | Kind | Defined in |
 |---|---|---|
 | `resilient` | function (overloaded decorator; keyword args `retry, timeout, circuit_breaker, fallback, bulkhead, rate_limiter, cache, retry_budget, listeners, shared_state`) | `_decorator.py` |
-| `ResilienceRegistry` | class | `_registry.py` |
+| `ResilienceRegistry` | class (`register`, `get`, `get_or_default`, `set_default`, `decorator`, `get_executor`, `names`, `unregister`, `clear`, and the drain methods `drain`, `drain_async`, `drain_status`, `restore`) | `_registry.py` |
+| `DrainStatus` | frozen dataclass (`name`, `drained`, `in_flight`, `draining`) returned by the drain methods | `_registry.py` |
 | `health_check` | function (`registry -> dict`) | `_health.py` |
 
 ### Configuration dataclasses
@@ -84,7 +85,7 @@ New config fields (all optional, defaults keep old behaviour):
 | Symbol | Kind | Defined in |
 |---|---|---|
 | `ResilienceEvent` | frozen dataclass | `_types.py` |
-| `EventType` | enum (0.5.0 adds `COOLDOWN`) | `_types.py` |
+| `EventType` | enum (0.5.0 adds `COOLDOWN`; unreleased adds `DRAINING`) | `_types.py` |
 | `CircuitState` | enum | `_types.py` |
 | `ResilienceListener` | type alias `Callable[[ResilienceEvent], None]` | `_types.py` |
 | `JsonEventLogger` | class (listener) | `_logging.py` |
@@ -106,7 +107,7 @@ New config fields (all optional, defaults keep old behaviour):
 
 | Symbol | Kind | Defined in |
 |---|---|---|
-| `ResilienceError`, `CircuitOpenError`, `BulkheadFullError`, `RateLimitExceededError`, `ResilienceTimeoutError` | exceptions | `_exceptions.py` (`RateLimitExceededError` is re-exported by `_rate_limiter.py`) |
+| `ResilienceError`, `CircuitOpenError`, `BulkheadFullError`, `RateLimitExceededError`, `ResilienceTimeoutError`, `DrainingError` | exceptions | `_exceptions.py` (`RateLimitExceededError` is re-exported by `_rate_limiter.py`) |
 
 See `error-handling.md`.
 

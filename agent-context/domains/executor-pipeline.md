@@ -93,12 +93,21 @@ Verified in `src/pyresilience/_executor.py`.
 | `__init__(config, shared=None, state_key="")` | `shared` is a `_Parts` from the registry; without it the executor calls `_build_parts(config, state_key)`. Circuit breaker, limiter, retry budget and router come from the parts; bulkhead and cache are built per executor |
 | `_entry` | Chosen once in `__init__`: `_execute_routed` when a fallback router exists, else `_execute_stream` when `TimeoutConfig.stream_idle_seconds` is set, else `_execute_core`. `execute()` calls `self._entry` |
 | `_execute_core` | The pipeline of the State Model section (cache, breaker, limiter, bulkhead, retry loop) |
-| `_execute_stream` | Runs the core, then wraps an iterator or async iterator result with the idle limit |
+| `_execute_stream` | Runs the core, then wraps an iterator or async iterator result with the idle limit. When the executor has a registry lifecycle, the wrap takes a `_Hold` so the drain counts the consumer too |
 | `_execute_routed` | Runs `_FallbackRouter.run_sync` / `run_async` around `_execute_core`; wraps streams afterwards; the executor's own `_fallback_cfg` and `_fallback_on` are cleared when a router exists. When a cache is configured and `router.primary_cooling()` is true, the cache is looked up first (CACHE_HIT returns the cached value; a miss goes on to the router and is reported as CACHE_MISS through `on_primary_skipped` right before a fallback answers, or by the core when the primary is called after all, so one call reports one miss), so the cache stays first while the primary is skipped |
 | `_timeout_total` | Overall deadline in seconds: `TimeoutConfig.seconds` when `per_attempt=False`, else `total_seconds`, else 0 (none) |
 | `_on_total_timeout(func_name, listeners, cause)` | Called by the retry loops when the deadline is spent: emits `TIMEOUT` ("exceeded total ... budget") unless the last attempt itself timed out and already reported it, then fallback if `fallback_on` matches the timeout error or its cause (`_fallback_match`; the handler receives the matched error, the `FALLBACK_USED` event still carries the timeout error), else `FAILURE` and raises `ResilienceTimeoutError` with `__cause__` set to the last error |
 | `_on_rate_limited(func_name, listeners, blocker)` | Rejection path of the weighted limiter (`rate-limiting.md`) |
 | deadline in `_execute_with_retry` | `deadline = monotonic() + _timeout_total`; each attempt gets `min(seconds, time left)`; a retry wait that cannot fit in the time left ends in `_on_total_timeout` |
+| `_lifecycle` | Optional `_InstanceLifecycle` (from `_registry._get_executor`). `execute()` calls `lifecycle.enter()` first and `exit()` in `finally`; a refused call emits `DRAINING` and raises `DrainingError`. `__slots__` and the `__init__` signature (`lifecycle=None`) changed for both executors |
+
+### Address of the admission gate
+
+One `_InstanceLifecycle` per registry name generation, shared by the name's sync and async executors (`_lifecycle.py`). It is a `threading.Condition` plus a counter, deliberately not the event loop: `drain()` is a blocking call and `drain_async()` polls `snapshot()` with `asyncio.sleep`. `close()` is permanent — `restore()` puts a fresh lifecycle in `_lifecycles` and drops the executors, so old executors keep the closed one. Because the counter lives on the lifecycle object, a late `exit()` from an old generation decrements only the old counter. `_drop` (used by `register`) keeps the lifecycle, `unregister`/`clear` remove it.
+
+Work outliving its call takes an extra count through `lifecycle.hold()` (idempotent `_Hold.release`):
+- sync timeout where `future.cancel()` fails — `hold()` now, `future.add_done_callback(hold.release)`;
+- streamed result — `_wrap_stream` takes the hold before wrapping; both wrappers release it in `_finish()`, and `__del__` calls `_finish()`, so an abandoned stream does not pin a drain.
 
 <!-- /agent-updatable -->
 

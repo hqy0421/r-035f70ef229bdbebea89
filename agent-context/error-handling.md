@@ -26,6 +26,7 @@ Where each exception is raised by the library.
 | `RateLimitExceededError` | executor | `rate_limiter.acquire()` returned False; weighted limiter: message `Rate limit exceeded (<limit name>)`; shared limits with `fail_open=False` while the backend is down | Same as above (pre-call check) |
 | `BulkheadFullError` | executor | `bulkhead.acquire()` returned False, or slot could not be re-acquired after retry sleep | Pre-call: yes. Re-acquire after sleep: raised directly, no fallback |
 | `ResilienceTimeoutError` | executor timeout path (`_execute_with_timeout`, total-deadline check); also injected into a timed-out worker thread via `_interrupt_thread` on CPython | per-attempt timeout, overall deadline exhausted (`_on_total_timeout`), or a stream idle for longer than `stream_idle_seconds` (raised from the wrapped iterator, after the call returned) | Goes through normal retry/circuit/fallback handling as an `Exception` |
+| `DrainingError` | `_SyncExecutor.execute` / `_AsyncExecutor.execute` | the registry lifecycle of the name is closed (`registry.drain` ran). Raised before the pipeline, so no cache hit, no fallback and no retry; emits `DRAINING` | No |
 
 ## Custom Exception Classes
 
@@ -33,6 +34,7 @@ Where each exception is raised by the library.
 - `CircuitOpenError(ResilienceError)`.
 - `BulkheadFullError(ResilienceError)`.
 - `RateLimitExceededError(ResilienceError)` - defined in `_exceptions.py`, re-exported from `_rate_limiter.py`.
+- `DrainingError(ResilienceError)` - raised by `execute()` when the registry name is draining (`_registry.drain`); message `Service '<name>' is draining`.
 - `ResilienceTimeoutError(ResilienceError, TimeoutError)` - also a builtin `TimeoutError` for backward compatibility.
 
 ## Config Validation (`ValueError` in `__post_init__`, `src/pyresilience/_types.py`)
@@ -50,7 +52,7 @@ Where each exception is raised by the library.
 | `CacheConfig` | `max_size must be >= 1`; `ttl must be >= 0` |
 | `RetryBudgetConfig` | `max_retries must be >= 1`; `refill_rate must be > 0` |
 
-Other validation: `contrib/http.py` `retry_on_status()` raises `ValueError` with no codes and `TypeError` for non-int codes; `retry_after_delay()` raises `ValueError("max_wait must be > 0")`; `rate_limit_feedback()` raises `ValueError("max_pause must be > 0")`; `llm_policy(tokens_per_minute=...)` without `token_cost` or `token_usage` raises `ValueError("tokens_per_minute requires token_cost or token_usage")`. Optional-dependency listeners raise `ImportError` at construction (`OpenTelemetryListener`, `PrometheusListener`); Flask `Resilience.executor` raises `RuntimeError` before `init_app()`; `ResilienceRegistry.get_or_default` / decorator creation raises `KeyError` for unknown names with no default.
+Other validation: `contrib/http.py` `retry_on_status()` raises `ValueError` with no codes and `TypeError` for non-int codes; `retry_after_delay()` raises `ValueError("max_wait must be > 0")`; `rate_limit_feedback()` raises `ValueError("max_pause must be > 0")`; `llm_policy(tokens_per_minute=...)` without `token_cost` or `token_usage` raises `ValueError("tokens_per_minute requires token_cost or token_usage")`. Optional-dependency listeners raise `ImportError` at construction (`OpenTelemetryListener`, `PrometheusListener`); Flask `Resilience.executor` raises `RuntimeError` before `init_app()`; `ResilienceRegistry.get_or_default` / decorator creation raises `KeyError` for unknown names with no default; `ResilienceRegistry.drain` / `drain_async` raise `ValueError("timeout must be >= 0")`.
 
 <!-- /agent-updatable -->
 

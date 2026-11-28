@@ -36,6 +36,7 @@ class ResilienceEvent:
 | `RATE_LIMITED` | A call was rejected by the rate limiter |
 | `CACHE_HIT` | A cached result was returned |
 | `CACHE_MISS` | No cache entry found |
+| `DRAINING` | A call was rejected because its registry name is draining |
 | `SUCCESS` | The call succeeded |
 | `FAILURE` | The call failed (non-retryable or exhausted) |
 | `SLOW_CALL` | A call exceeded the slow call duration threshold |
@@ -311,4 +312,10 @@ Expose it from your health endpoint:
 @app.get("/health/resilience")
 def resilience_health():
     return health_check(registry)
+```
+
+A name that is [draining](registry.md#draining-one-name) also gets a `draining` entry with its progress, so a load balancer or orchestrator can see that it stopped taking calls and how much work is left:
+
+```python
+{"payment-api": {"circuit_breaker": {...}, "draining": {"drained": False, "in_flight": 2}}}
 ```

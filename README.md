@@ -304,6 +304,21 @@ from pyresilience import shutdown
 shutdown(wait=True, timeout=30)  # Wait up to 30s for in-flight calls to complete
 ```
 
+To restart one protected dependency without touching the others, drain it by registry name:
+
+```python
+from pyresilience import DrainingError
+
+status = await registry.drain_async("payment-api", timeout=30.0)
+if not status.drained:
+    print(f"{status.in_flight} payment call(s) still running")
+
+# Later: serve the name again from a fresh generation
+registry.restore("payment-api")
+```
+
+Executors already obtained for that name — including decorated functions — reject new calls with `DrainingError` while it drains. Already-admitted calls run to completion. See [Registry](docs/advanced/registry.md#draining-one-name).
+
 ## Performance
 
 Benchmarked against tenacity, backoff, stamina, and pybreaker on macOS (Apple Silicon). Full benchmark code in [`benchmarks/`](benchmarks/).

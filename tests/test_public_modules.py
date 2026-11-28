@@ -49,3 +49,17 @@ class TestLlmPolicyPublicReexport:
         import pyresilience
 
         assert "llm_policy" in pyresilience.__all__
+
+
+class TestRegistryDrainPublicSymbols:
+    def test_drain_symbols_import_from_root(self) -> None:
+        import pyresilience
+
+        assert issubclass(pyresilience.DrainingError, pyresilience.ResilienceError)
+        assert pyresilience.DrainStatus is not None
+
+    def test_drain_symbols_in_all(self) -> None:
+        import pyresilience
+
+        assert "DrainingError" in pyresilience.__all__
+        assert "DrainStatus" in pyresilience.__all__

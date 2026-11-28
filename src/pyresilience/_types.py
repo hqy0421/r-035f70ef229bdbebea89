@@ -39,6 +39,7 @@ class EventType(enum.Enum):
     SUCCESS = "success"
     FAILURE = "failure"
     COOLDOWN = "cooldown"
+    DRAINING = "draining"
 
 
 @dataclass(frozen=True)

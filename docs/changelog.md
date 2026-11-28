@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### New Features
+- **Per-service drain**: `ResilienceRegistry.drain(name, timeout)` and `drain_async(name, timeout)` stop one registered name from accepting calls and wait for the calls already running; other names keep working. Executors obtained before the drain and the functions decorated with them reject new calls with `DrainingError` (new `EventType.DRAINING`), cache hits included. `drain_status(name)` returns a `DrainStatus` snapshot; a timed-out drain keeps counting until the last call really leaves, including a timed-out sync worker or an unfinished stream. `restore(name)` serves the name again from a fresh generation, and a late finish of the old generation cannot touch it. `health_check()` reports a `draining` entry. See [Registry](advanced/registry.md#draining-one-name)
+
+### Changes
+- `ResilienceRegistry.register()` does not resume a drained name; `unregister()` forgets the drain
+
+---
+
 ## v0.5.0 (2026-11-14)
 
 ### New Features

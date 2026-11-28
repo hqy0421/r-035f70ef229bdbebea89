@@ -29,3 +29,11 @@ class ResilienceTimeoutError(ResilienceError, TimeoutError):
     Inherits from both ResilienceError and TimeoutError for backward
     compatibility with code that catches TimeoutError.
     """
+
+
+class DrainingError(ResilienceError):
+    """Raised when a call is submitted to a service that is draining.
+
+    The registry rejects new work for the drained name, including from executors
+    that callers and decorated functions obtained before the drain started.
+    """

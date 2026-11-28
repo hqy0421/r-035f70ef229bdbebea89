@@ -32,7 +32,11 @@
 | `delay_func` | Optional `(attempt, trigger) -> Optional[float]` on `RetryConfig` to override backoff (e.g. `Retry-After`). |
 | `retry_on_result` | Predicate on `RetryConfig`; when true for a returned value, the call is retried without an exception. |
 | Stampede prevention | Per-key lock in the cache path so only one caller computes a missing key. |
-| In-flight tracking | Lazy counter of running calls, enabled by `enable_in_flight_tracking()` or `shutdown()`. |
+| In-flight tracking | Lazy counter of running calls, enabled by `enable_in_flight_tracking()` or `shutdown()`. Process-wide and independent of a registry drain. |
+| Drain | `ResilienceRegistry.drain(name, timeout)` / `drain_async(...)`: close one name's admission gate, then wait for admitted calls. Returns `DrainStatus(name, drained, in_flight, draining)`; a timed-out drain keeps the count. Other names are unaffected. |
+| Generation | One `_InstanceLifecycle` of a registry name (`_lifecycle.py`). `drain()` closes the current one; `restore()` installs a fresh one. Old executors stay on the closed generation, so their late `exit()` touches only old state. |
+| Hold | `_Hold` from `lifecycle.hold()`: an extra count for work outliving its call — a timed-out sync worker, or a streamed result still being consumed. Released exactly once. |
+| `DrainingError` | Raised when `execute()` is called on an executor whose generation is closed; emits `EventType.DRAINING`. |
 | `resilience_context` | `ContextVar[Optional[dict]]`; its value is copied into `ResilienceEvent.context`. |
 | Contrib | Optional adapters under `src/pyresilience/contrib/`. |
 
@@ -53,6 +57,6 @@
 `CLOSED = "closed"`, `OPEN = "open"`, `HALF_OPEN = "half_open"`.
 
 ### `EventType` (`src/pyresilience/_types.py`)
-`RETRY`, `RETRY_EXHAUSTED`, `TIMEOUT`, `CIRCUIT_OPEN`, `CIRCUIT_HALF_OPEN`, `CIRCUIT_CLOSED`, `FALLBACK_USED`, `COOLDOWN`, `BULKHEAD_REJECTED`, `RATE_LIMITED`, `CACHE_HIT`, `CACHE_MISS`, `SLOW_CALL`, `SUCCESS`, `FAILURE` (values are the lowercase snake_case names). `CIRCUIT_HALF_OPEN` is defined but no code under `src/` emits it (verified by grep).
+`RETRY`, `RETRY_EXHAUSTED`, `TIMEOUT`, `CIRCUIT_OPEN`, `CIRCUIT_HALF_OPEN`, `CIRCUIT_CLOSED`, `FALLBACK_USED`, `COOLDOWN`, `BULKHEAD_REJECTED`, `RATE_LIMITED`, `CACHE_HIT`, `CACHE_MISS`, `DRAINING`, `SLOW_CALL`, `SUCCESS`, `FAILURE` (values are the lowercase snake_case names). `CIRCUIT_HALF_OPEN` is defined but no code under `src/` emits it (verified by grep).
 
 <!-- /agent-updatable -->

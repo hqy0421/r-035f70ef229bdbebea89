@@ -176,3 +176,50 @@ Sync and async functions under one name share the circuit breaker, the rate limi
     Bulkhead slots and cached results stay separate per call style. Sync functions share them with other sync functions, async functions with other async functions.
 
 To share state between **processes** as well, add a `SharedStateConfig` to the registered config. See [Shared State](shared-state.md).
+
+## Draining One Name
+
+Restarting one protected dependency should stop that dependency only, and it should wait for the calls that are really running. `registry.drain(name)` does both: it closes the admission gate of that name — every executor already obtained for it, sync or async, and every decorated function that captured one, rejects new calls with `DrainingError` — and then waits for the admitted calls to leave.
+
+```python
+from pyresilience import DrainingError
+
+@registry.decorator("payment-api")
+async def charge(amount: float) -> dict: ...
+
+# Stop accepting payment calls and wait up to 30s for the running ones
+status = await registry.drain_async("payment-api", timeout=30.0)
+if not status.drained:
+    logger.warning("payment-api still has %d call(s) in flight", status.in_flight)
+
+try:
+    await charge(10.0)
+except DrainingError:
+    ...  # the name is draining
+```
+
+Other names are untouched. A timed-out drain returns `drained=False` and keeps the count: the generation stays closed and a later `drain()` or `drain_status()` reports the calls that are still running, until the last one actually leaves. Draining a name that no config covers is a no-op; names served by the default config can be drained like registered ones.
+
+From a coroutine always use `drain_async()`: `drain()` waits on a thread condition and would freeze the event loop that is serving the calls being drained.
+
+Work that outlives the call is still counted, so a drain cannot report empty too early:
+
+- a sync call that timed out while its worker thread keeps running the real function;
+- a streamed result (`stream_idle_seconds`) that has not been fully consumed or closed yet.
+
+### Restoring
+
+Once a name is drained, serve it again with `restore(name)`. The next `decorator(name)` builds a new executor set with new state and a new admission gate:
+
+```python
+registry.restore("payment-api")
+
+@registry.decorator("payment-api")
+async def charge(amount: float) -> dict: ...
+```
+
+Functions decorated before the drain stay attached to the old generation: they keep rejecting calls, and a late finish of their admitted work cannot rewrite the state of the new generation.
+
+!!! note
+    `register()` does not resume a drained name — an operator's drain is not undone by re-registering a config. `unregister()` forgets the drain along with the name.
+

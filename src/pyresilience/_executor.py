@@ -29,6 +29,7 @@ from pyresilience._events import _emit
 from pyresilience._exceptions import (
     BulkheadFullError,
     CircuitOpenError,
+    DrainingError,
     ResilienceTimeoutError,
 )
 from pyresilience._fallback import (
@@ -52,6 +53,7 @@ from pyresilience._weighted_limiter import _AsyncWeightedRateLimiter, _WeightedR
 
 if TYPE_CHECKING:
     from pyresilience._circuit_breaker import CircuitBreaker
+    from pyresilience._lifecycle import _InstanceLifecycle
     from pyresilience._retry_budget import RetryBudget
 
 # Shared thread pool for sync timeouts — sized like Python 3.13's default
@@ -206,6 +208,7 @@ class _SyncExecutor:
         "_has_listeners",
         "_has_timeout",
         "_ignore_on",
+        "_lifecycle",
         "_listeners",
         "_max_attempts",
         "_rate_limiter",
@@ -228,9 +231,12 @@ class _SyncExecutor:
         config: ResilienceConfig,
         shared: Optional[_Parts] = None,
         state_key: str = "",
+        lifecycle: Optional[_InstanceLifecycle] = None,
     ) -> None:
         self._listeners = list(config.listeners)
         self._has_listeners = bool(self._listeners)
+        # Registry admission gate; absent for a plain @resilient function
+        self._lifecycle = lifecycle
 
         # Pre-cache tuples for isinstance checks (avoids per-call list→tuple conversion)
         self._retry_on: tuple[Type[BaseException], ...] = (
@@ -314,6 +320,16 @@ class _SyncExecutor:
     def execute(self, func: Callable[..., Any], func_name: str, *args: Any, **kwargs: Any) -> Any:
         # Set unique call ID for MetricsCollector latency tracking
         call_id_var.set(next(_call_id_counter))
+        lifecycle = self._lifecycle
+        admitted = False
+        if lifecycle is not None:
+            # A draining registry name rejects new work, from this executor and from
+            # every executor captured before the drain started
+            if not lifecycle.enter():
+                if self._has_listeners:
+                    _emit(self._listeners, EventType.DRAINING, func_name)
+                raise DrainingError(f"Service '{lifecycle.name}' is draining")
+            admitted = True
         _tracking = _tracking_enabled
         if _tracking:
             _track_call_start()
@@ -323,13 +339,22 @@ class _SyncExecutor:
         finally:
             if _tracking:
                 _track_call_end()
+            if admitted:
+                lifecycle.exit()  # type: ignore[union-attr]
 
     def _execute_stream(
         self, func: Callable[..., Any], func_name: str, *args: Any, **kwargs: Any
     ) -> Any:
         """Run the call, then bound the idle time of a streamed result."""
         result = self._execute_core(func, func_name, *args, **kwargs)
-        return _wrap_stream(result, self._stream_idle, func_name, self._listeners)
+        lifecycle = self._lifecycle
+        return _wrap_stream(
+            result,
+            self._stream_idle,
+            func_name,
+            self._listeners,
+            None if lifecycle is None else lifecycle.hold,
+        )
 
     def _execute_routed(
         self, func: Callable[..., Any], func_name: str, *args: Any, **kwargs: Any
@@ -354,7 +379,14 @@ class _SyncExecutor:
                 self._execute_core, func, func_name, args, kwargs, self._listeners, report_miss
             )
         if self._stream_idle > 0:
-            result = _wrap_stream(result, self._stream_idle, func_name, self._listeners)
+            lifecycle = self._lifecycle
+            result = _wrap_stream(
+                result,
+                self._stream_idle,
+                func_name,
+                self._listeners,
+                None if lifecycle is None else lifecycle.hold,
+            )
         return result
 
     def _on_rate_limited(
@@ -854,7 +886,16 @@ class _SyncExecutor:
         try:
             return future.result(timeout=timeout_seconds)
         except (TimeoutError, FuturesTimeoutError) as exc:
-            future.cancel()
+            lifecycle = self._lifecycle
+            # Cancelling only succeeds if the worker had not started yet; then the
+            # function never ran and nothing outlives the call.
+            if not future.cancel() and lifecycle is not None:
+                # The caller is released, but the worker may still be running the
+                # real function (a blocking C call cannot be interrupted). Count it
+                # until it actually leaves, so a drain cannot report empty while
+                # the work is still going.
+                hold = lifecycle.hold()
+                future.add_done_callback(lambda _done: hold.release())
             # Best-effort: try to interrupt the running thread (CPython only).
             # This raises ResilienceTimeoutError at the next Python bytecode
             # boundary. Will NOT interrupt blocking C extensions.
@@ -893,6 +934,7 @@ class _AsyncExecutor:
         "_has_listeners",
         "_has_timeout",
         "_ignore_on",
+        "_lifecycle",
         "_listeners",
         "_max_attempts",
         "_rate_limiter",
@@ -914,9 +956,12 @@ class _AsyncExecutor:
         config: ResilienceConfig,
         shared: Optional[_Parts] = None,
         state_key: str = "",
+        lifecycle: Optional[_InstanceLifecycle] = None,
     ) -> None:
         self._listeners = list(config.listeners)
         self._has_listeners = bool(self._listeners)
+        # Registry admission gate; absent for a plain @resilient function
+        self._lifecycle = lifecycle
 
         # Pre-cache tuples for isinstance checks
         self._retry_on: tuple[Type[BaseException], ...] = (
@@ -1004,6 +1049,14 @@ class _AsyncExecutor:
     ) -> Any:
         # Set unique call ID for MetricsCollector latency tracking
         call_id_var.set(next(_call_id_counter))
+        lifecycle = self._lifecycle
+        admitted = False
+        if lifecycle is not None:
+            if not lifecycle.enter():
+                if self._has_listeners:
+                    _emit(self._listeners, EventType.DRAINING, func_name)
+                raise DrainingError(f"Service '{lifecycle.name}' is draining")
+            admitted = True
         _tracking = _tracking_enabled
         if _tracking:
             _track_call_start()
@@ -1013,13 +1066,22 @@ class _AsyncExecutor:
         finally:
             if _tracking:
                 _track_call_end()
+            if admitted:
+                lifecycle.exit()  # type: ignore[union-attr]
 
     async def _execute_stream(
         self, func: Callable[..., Any], func_name: str, *args: Any, **kwargs: Any
     ) -> Any:
         """Run the call, then bound the idle time of a streamed result."""
         result = await self._execute_core(func, func_name, *args, **kwargs)
-        return _wrap_stream(result, self._stream_idle, func_name, self._listeners)
+        lifecycle = self._lifecycle
+        return _wrap_stream(
+            result,
+            self._stream_idle,
+            func_name,
+            self._listeners,
+            None if lifecycle is None else lifecycle.hold,
+        )
 
     async def _execute_routed(
         self, func: Callable[..., Any], func_name: str, *args: Any, **kwargs: Any
@@ -1044,7 +1106,14 @@ class _AsyncExecutor:
                 self._execute_core, func, func_name, args, kwargs, self._listeners, report_miss
             )
         if self._stream_idle > 0:
-            result = _wrap_stream(result, self._stream_idle, func_name, self._listeners)
+            lifecycle = self._lifecycle
+            result = _wrap_stream(
+                result,
+                self._stream_idle,
+                func_name,
+                self._listeners,
+                None if lifecycle is None else lifecycle.hold,
+            )
         return result
 
     async def _on_rate_limited(

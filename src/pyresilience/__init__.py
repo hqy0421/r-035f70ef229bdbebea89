@@ -12,6 +12,7 @@ from pyresilience._decorator import resilient
 from pyresilience._exceptions import (
     BulkheadFullError,
     CircuitOpenError,
+    DrainingError,
     ResilienceError,
     ResilienceTimeoutError,
 )
@@ -20,7 +21,7 @@ from pyresilience._health import health_check
 from pyresilience._logging import JsonEventLogger, MetricsCollector, resilience_context
 from pyresilience._presets import db_policy, http_policy, llm_policy, queue_policy, strict_policy
 from pyresilience._rate_limiter import AsyncRateLimiter, RateLimiter, RateLimitExceededError
-from pyresilience._registry import ResilienceRegistry
+from pyresilience._registry import DrainStatus, ResilienceRegistry
 from pyresilience._retry_budget import RetryBudget
 from pyresilience._types import (
     BulkheadConfig,
@@ -53,6 +54,8 @@ __all__ = [
     "CircuitBreakerConfig",
     "CircuitOpenError",
     "CircuitState",
+    "DrainStatus",
+    "DrainingError",
     "EventType",
     "FallbackConfig",
     "InMemoryBackend",

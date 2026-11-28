@@ -150,11 +150,43 @@ Centralized management of named resilience configurations.
 | `get_or_default(name)` | Get config, fall back to default |
 | `set_default(config)` | Set the default config |
 | `decorator(name)` | Create a decorator using the named config |
+| `drain(name, timeout=30.0)` | Stop admitting calls for one name, wait for the ones running; returns `DrainStatus` |
+| `drain_async(name, timeout=30.0)` | Async twin of `drain()` that never blocks the event loop |
+| `drain_status(name)` | Current drain progress of a name |
+| `restore(name)` | Serve a drained name again from a fresh generation |
 | `unregister(name)` | Remove a named config |
 | `clear()` | Remove all configs |
 | `names` | List all registered names |
 
 Sync and async functions under one name share the circuit breaker, rate limits, retry budget and fallback cooldown state. `register()` on an existing name drops its executors and state.
+
+#### Draining one name
+
+`drain(name)` stops **only that name** from accepting new calls. Executors already obtained for it — including the ones captured by decorated functions — reject new calls with `DrainingError` and emit a `DRAINING` event. Calls that were already admitted run to completion, and `drain()` returns once they have all left.
+
+```python
+from pyresilience import DrainStatus
+
+status = registry.drain("payment-api", timeout=30.0)
+if not status.drained:
+    # Still running after 30s: the generation stays closed and keeps counting
+    print(f"{status.in_flight} call(s) left")
+```
+
+`drain()` blocks the calling thread, so from a coroutine use `await registry.drain_async(name, timeout)`. `drain_status(name)` reports progress without changing anything, and `restore(name)` brings the name back with a fresh generation. A late finish of a call admitted by the old generation is counted against the old generation only — it cannot change the state of the restored one. A name covered by `set_default()` can be drained too; a name with no config at all is a no-op.
+
+Work outlives the call in two cases and is still counted: a sync call that timed out while its worker keeps running, and a streamed result that is still being consumed. A rejected call emits `DRAINING` and raises `DrainingError`, even when the result cache could have answered.
+
+### `DrainStatus`
+
+Snapshot returned by `drain()`, `drain_async()` and `drain_status()`.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `name` | `str` | Registry name that was drained |
+| `drained` | `bool` | True when no admitted call is left |
+| `in_flight` | `int` | Admitted calls that have not left yet |
+| `draining` | `bool` | True once the generation stopped admitting calls |
 
 ### `SharedStateConfig`
 
@@ -245,7 +277,7 @@ Activates in-flight call counting. Disabled by default to avoid overhead. Once e
 
 ### `health_check(registry)`
 
-Returns a dict summarizing resilience state for all registered functions in a `ResilienceRegistry`.
+Returns a dict summarizing resilience state for all registered functions in a `ResilienceRegistry`. A name that is draining also gets a `draining: {"drained": bool, "in_flight": int}` entry.
 
 ```python
 from pyresilience import ResilienceRegistry, health_check
@@ -342,9 +374,13 @@ In-memory metrics collector.
 
 ### `EventType`
 
-`RETRY`, `RETRY_EXHAUSTED`, `TIMEOUT`, `CIRCUIT_OPEN`, `CIRCUIT_HALF_OPEN`, `CIRCUIT_CLOSED`, `FALLBACK_USED`, `COOLDOWN`, `BULKHEAD_REJECTED`, `RATE_LIMITED`, `CACHE_HIT`, `CACHE_MISS`, `SUCCESS`, `FAILURE`, `SLOW_CALL`
+`RETRY`, `RETRY_EXHAUSTED`, `TIMEOUT`, `CIRCUIT_OPEN`, `CIRCUIT_HALF_OPEN`, `CIRCUIT_CLOSED`, `FALLBACK_USED`, `COOLDOWN`, `BULKHEAD_REJECTED`, `RATE_LIMITED`, `CACHE_HIT`, `CACHE_MISS`, `DRAINING`, `SUCCESS`, `FAILURE`, `SLOW_CALL`
 
 ## Exceptions
+
+### `DrainingError`
+
+Raised when a call is submitted to a registry name that is draining. Inherits from `ResilienceError`.
 
 ### `BulkheadFullError`
 

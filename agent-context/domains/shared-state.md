@@ -53,7 +53,8 @@ Not applicable.
 | `src/pyresilience/_shared_breaker.py` | `_SyncedCircuitBreaker` |
 | `src/pyresilience/_parts.py` | `_Parts`, `_build_parts` |
 | `src/pyresilience/_types.py` | `SharedStateConfig` (`backend`, `key`, `sync_interval`, `fail_open`, `sync_now()`), `ResilienceConfig.shared_state` |
-| `src/pyresilience/_registry.py` | per-name `_parts` map |
+| `src/pyresilience/_registry.py` | per-name `_parts` map and per-name `_lifecycles` map (one `_InstanceLifecycle` per generation, shared by the sync and async executor of the name) |
+| `src/pyresilience/_lifecycle.py` | `_InstanceLifecycle` (admission gate + in-flight counter, `threading.Condition`), `_Hold` (idempotent extra count for work outliving its call) |
 | `src/pyresilience/contrib/redis.py` | `RedisBackend` |
 | `tests/test_backend.py`, `test_registry_shared.py`, `test_shared_breaker.py`, `test_shared_limits.py`, `test_shared_sync.py`, `test_shared_outage.py`, `test_shared_fork.py` (real `os.fork`, skipped on Windows) | behaviour tests |
 
